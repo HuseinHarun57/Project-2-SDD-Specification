@@ -1,0 +1,405 @@
+% =====================================================================
+% Z specification: FR-001 Register and Configure Robot  -- ANIMATION COPY FOR JAZA
+% Identical to fr001_register_robot.tex except that the given sets and the
+% constants noId, noVersion and rolesOf have small concrete values, and test
+% cases Z1-Z8 are added at the end. Change only the values, never the model.
+% Source: docs/spec.md (FR-001, AC-001, Definitions "Required configuration",
+%         Domain Model, Objects, Actors)
+% Format: LaTeX Z markup for Jaza. Lines starting with % are comments.
+% "A<n>" refers to the numbered assumptions at the end of this file.
+% =====================================================================
+
+\documentclass{article}
+\usepackage{oz}
+\begin{document}
+
+% ---------------------------------------------------------------------
+% 1. Basic types
+% ---------------------------------------------------------------------
+
+\begin{zed}
+% Domain Model: "Each robot has a unique identifier" -> a type of robot identifiers.
+% Objects, Robot Configuration: "Stores robot-specific operating parameters,
+%   sensor settings, and software version information" -> types for versions,
+%   parameter names and values.
+% Objects, Sensor: "Represents a sensor attached to or integrated with a robot,
+%   such as LiDAR, a camera, GPS, or an IMU" -> types for sensor ids and sensor types.
+% Domain Model: "The system primarily serves two actors" -> a type of users. (A7)
+   ROBOTID ::= r1 | r2 | noRobotId \\
+   VERSION ::= v1 | v2 | noSoftwareVersion \\
+   PARAM ::= maxSpeed \\
+   VALUE ::= low | high \\
+   SENSORID ::= lidar1 \\
+   SENSORTYPE ::= lidar | camera \\
+   USER ::= eng | op
+\end{zed}
+
+\begin{zed}
+% Actors: "1. Engineer" and "2. Robot Operator" -> the two user roles.
+   ROLE ::= engineer | robotOperator
+\end{zed}
+
+\begin{zed}
+% Definitions: "Required configuration: a robot identifier and a software version"
+%   -> the two fields that can be reported as missing.
+   FIELD ::= robotId | softwareVersion
+\end{zed}
+
+\begin{zed}
+% AC-001 scenario 1: "the system shall register the robot" -> ok.
+% AC-001 scenario 2: "the system shall explain that the identifier already exists"
+%   -> identifierAlreadyExists.
+% AC-001 scenario 3: "the system shall identify the missing information"
+%   -> missingConfiguration (the missing fields are a separate output). (A6)
+   REPORT ::= ok | identifierAlreadyExists | missingConfiguration
+\end{zed}
+
+% ---------------------------------------------------------------------
+% 2. Global constants
+% ---------------------------------------------------------------------
+
+\begin{zed}
+% Definitions: "Required configuration: a robot identifier ..." -> the value that
+%   stands for "no identifier supplied". (A1)
+   noId == noRobotId \\
+% Definitions: "... and a software version" -> the value that stands for
+%   "no software version supplied". (A1)
+   noVersion == noSoftwareVersion \\
+% AC-001: "Given I am logged in as an Engineer" -> test users: eng is an Engineer,
+%   op is a Robot Operator. (A7)
+   rolesOf == \{ eng \mapsto \{engineer\}, op \mapsto \{robotOperator\} \}
+\end{zed}
+
+% ---------------------------------------------------------------------
+% 3. State
+% ---------------------------------------------------------------------
+
+\begin{schema}{Fleet}
+% FR-001: "I want to register a robot" -> the registered robots, each with its
+%   recorded software version.
+% Domain Model: "Each robot has a unique identifier" -> a partial function, so one
+%   identifier maps to at most one robot.
+   versionOf : ROBOTID \pfun VERSION \\
+% FR-001: "configure its basic operating parameters" -> each robot's parameter
+%   values, keyed by (robot, parameter). (A17)
+   paramsOf : ROBOTID \cross PARAM \pfun VALUE \\
+% Objects, Robot Configuration: "sensor settings" -> each robot's sensor setting
+%   values, keyed by (robot, sensor, setting). (A11, A17)
+   sensorSettingsOf : ROBOTID \cross SENSORID \cross PARAM \pfun VALUE \\
+% Objects, Sensor: "a sensor attached to or integrated with a robot" -> the type
+%   of each sensor registered on each robot, keyed by (robot, sensor). (A11, A17)
+   sensorsOf : ROBOTID \cross SENSORID \pfun SENSORTYPE \\
+% AC-001 scenario 1: "the robot shall appear in the fleet dashboard"
+%   -> the identifiers shown on the dashboard. (A9)
+   dashboard : \power ROBOTID
+\where
+% Objects, Robot Configuration: "Stores robot-specific operating parameters"
+%   -> only registered robots have recorded parameters.
+   \dom paramsOf \subseteq \dom versionOf \cross PARAM \\
+% Objects, Robot Configuration: "... sensor settings ..."
+%   -> only registered robots have recorded sensor settings.
+   \dom sensorSettingsOf \subseteq \dom versionOf \cross SENSORID \cross PARAM \\
+% Objects, Sensor: "a sensor attached to or integrated with a robot"
+%   -> only registered robots have recorded sensors.
+   \dom sensorsOf \subseteq \dom versionOf \cross SENSORID \\
+% Definitions: "Required configuration: a robot identifier ..."
+%   -> no registered robot lacks an identifier. (A1)
+   noId \notin \dom versionOf \\
+% Definitions: "... and a software version"
+%   -> no registered robot lacks a software version. (A1)
+   noVersion \notin \ran versionOf \\
+% AC-001 scenario 1: "the robot shall appear in the fleet dashboard"
+%   -> the dashboard lists exactly the registered robots. (A9)
+   dashboard = \dom versionOf
+\end{schema}
+
+\begin{schema}{InitFleet}
+% No spec sentence: the platform starts with no registered robots. (A12)
+   Fleet'
+\where
+% No spec sentence: no robot is registered initially. (A12)
+   versionOf' = \emptyset \\
+% No spec sentence: no parameters are recorded initially. (A12)
+   paramsOf' = \emptyset \\
+% No spec sentence: no sensor settings are recorded initially. (A12)
+   sensorSettingsOf' = \emptyset \\
+% No spec sentence: no sensors are recorded initially. (A12)
+   sensorsOf' = \emptyset \\
+% AC-001 scenario 1: "the robot shall appear in the fleet dashboard"
+%   -> with no robots, the dashboard is empty. (A9)
+   dashboard' = \emptyset
+\end{schema}
+
+% ---------------------------------------------------------------------
+% 4. Inputs and outputs shared by every case of the operation
+% ---------------------------------------------------------------------
+
+\begin{schema}{RegisterIO}
+% AC-001 scenario 1: "Given I am logged in as an Engineer" -> the acting user.
+   user? : USER \\
+% AC-001 scenario 1: "When I submit the robot identifier ..." -> the identifier.
+   id? : ROBOTID \\
+% AC-001 scenario 1: "... and required configuration"; Definitions: "a software
+%   version" -> the software version.
+   version? : VERSION \\
+% Definitions: "Operating parameters ... are optional" -> may be empty. (A14)
+   params? : PARAM \pfun VALUE \\
+% Definitions: "... sensor settings ... are optional" -> may be empty. (A14)
+   sensorSettings? : SENSORID \cross PARAM \pfun VALUE \\
+% Definitions: "... and sensors are optional" -> may be empty. (A14)
+   sensors? : SENSORID \pfun SENSORTYPE \\
+% AC-001 scenarios 2 and 3: "the system shall explain ..." / "shall identify ..."
+%   -> the outcome reported to the Engineer. (A6)
+   report! : REPORT \\
+% AC-001 scenario 3: "the system shall identify the missing information"
+%   -> which required fields were missing. (A5)
+   missing! : \power FIELD
+\where
+% AC-001 scenarios 1 and 3: "Given I am logged in as an Engineer"
+%   -> every case applies only to an Engineer. (A7, A8)
+   engineer \in rolesOf~user?
+\end{schema}
+
+% ---------------------------------------------------------------------
+% 5. Operation cases
+% ---------------------------------------------------------------------
+
+\begin{schema}{RegisterOK}
+% FR-001: "I want to register a robot" -> the state changes.
+   \Delta Fleet \\
+% AC-001 scenario 1: "When I submit the robot identifier and required configuration"
+%   -> the registration inputs and outputs.
+   RegisterIO
+\where
+% AC-001 scenario 1: "When I submit the robot identifier ..."
+%   -> an identifier is present. (A1)
+   id? \neq noId \\
+% AC-001 scenario 1: "... and required configuration"; Definitions: "a software
+%   version" -> a software version is present. (A1)
+   version? \neq noVersion \\
+% AC-001 scenario 1: "And the robot identifier is not already registered".
+   id? \notin \dom versionOf \\
+% AC-001 scenario 1: "Then the system shall register the robot"
+%   -> the robot is added with its software version. (A3)
+   versionOf' = versionOf \cup \{ id? \mapsto version? \} \\
+% AC-001 scenario 1: "the robot shall appear in the fleet dashboard"
+%   -> the dashboard gains the new robot. (A9)
+   dashboard' = dashboard \cup \{ id? \} \\
+% FR-001: "configure its basic operating parameters"
+%   -> its operating parameters are recorded.
+   paramsOf' = paramsOf \cup
+      \{ p : PARAM | p \in \dom params? @ (id?, p) \mapsto params?~p \} \\
+% Objects, Robot Configuration: "sensor settings" -> its sensor settings are recorded.
+   sensorSettingsOf' = sensorSettingsOf \cup
+      \{ sn : SENSORID; p : PARAM | (sn, p) \in \dom sensorSettings? @
+          (id?, sn, p) \mapsto sensorSettings?~(sn, p) \} \\
+% Definitions: "... and sensors are optional" -> its sensors are recorded.
+   sensorsOf' = sensorsOf \cup
+      \{ sn : SENSORID | sn \in \dom sensors? @ (id?, sn) \mapsto sensors?~sn \} \\
+% AC-001 scenario 1: "the system shall register the robot" -> success is reported.
+   report! = ok \\
+% AC-001 scenario 3: "the system shall identify the missing information"
+%   -> on success, no field is missing.
+   missing! = \emptyset
+\end{schema}
+
+\begin{schema}{MissingConfiguration}
+% AC-001 scenario 3: "the system shall reject the registration" -> no state change.
+   \Xi Fleet \\
+% AC-001 scenario 3: "When I submit a registration that is missing required
+%   configuration" -> the same registration inputs and outputs.
+   RegisterIO
+\where
+% AC-001 scenario 3: "When I submit a registration that is missing required
+%   configuration"; Definitions: "a robot identifier and a software version". (A1)
+   id? = noId \lor version? = noVersion \\
+% AC-001 scenario 3: "the system shall reject the registration".
+   report! = missingConfiguration \\
+% AC-001 scenario 3: "the system shall identify the missing information"
+%   -> exactly the fields that were not supplied. (A5)
+   missing! = \{ f : FIELD | (f = robotId \land id? = noId) \lor
+                             (f = softwareVersion \land version? = noVersion) \}
+\end{schema}
+
+\begin{schema}{IdentifierAlreadyExists}
+% AC-001 scenario 2: "the system shall reject the registration" -> no state change;
+%   in particular the existing robot is not overwritten. (A15)
+   \Xi Fleet \\
+% AC-001 scenario 2: "When I attempt to register another robot with that identifier"
+%   -> the same registration inputs and outputs.
+   RegisterIO
+\where
+% No spec sentence: the duplicate check applies only when an identifier is
+%   present, so this case cannot overlap MissingConfiguration. (A4)
+   id? \neq noId \\
+% No spec sentence: the duplicate check applies only when a software version is
+%   present, so this case cannot overlap MissingConfiguration. (A4)
+   version? \neq noVersion \\
+% AC-001 scenario 2: "Given a robot with the specified identifier is already registered".
+   id? \in \dom versionOf \\
+% AC-001 scenario 2: "the system shall explain that the identifier already exists".
+   report! = identifierAlreadyExists \\
+% AC-001 scenario 2: no missing information is reported in this case.
+   missing! = \emptyset
+\end{schema}
+
+% ---------------------------------------------------------------------
+% 6. The complete operation
+% ---------------------------------------------------------------------
+
+\begin{zed}
+% FR-001 with AC-001 scenarios 1, 2 and 3: an Engineer's registration either
+%   succeeds, or is rejected for missing configuration or a duplicate identifier.
+   Register \defs RegisterOK \lor MissingConfiguration \lor IdentifierAlreadyExists
+\end{zed}
+
+
+% ---------------------------------------------------------------------
+% 7. Test cases for animation (run: do InitFleet, then do Z1 ... do Z8 in order)
+% ---------------------------------------------------------------------
+
+\begin{schema}{Z1}
+% Test case: AC-001 scenario 1 (TP-001-01): register r1 -> report! = ok
+   Register
+\where
+% Test inputs for this case.
+   user? = eng \\
+   id? = r1 \\
+   version? = v1 \\
+   params? = \{\} \\
+   sensorSettings? = \{\} \\
+   sensors? = \{\}
+\end{schema}
+
+\begin{schema}{Z2}
+% Test case: AC-001 scenario 2 (TP-001-02): r1 again -> identifierAlreadyExists, r1 keeps v1
+   Register
+\where
+% Test inputs for this case.
+   user? = eng \\
+   id? = r1 \\
+   version? = v2 \\
+   params? = \{\} \\
+   sensorSettings? = \{\} \\
+   sensors? = \{\}
+\end{schema}
+
+\begin{schema}{Z3}
+% Test case: AC-001 scenario 3 (TP-001-04): no identifier -> missing! = {robotId}
+   Register
+\where
+% Test inputs for this case.
+   user? = eng \\
+   id? = noRobotId \\
+   version? = v1 \\
+   params? = \{\} \\
+   sensorSettings? = \{\} \\
+   sensors? = \{\}
+\end{schema}
+
+\begin{schema}{Z4}
+% Test case: AC-001 scenario 3 (TP-001-05): no version -> missing! = {softwareVersion}
+   Register
+\where
+% Test inputs for this case.
+   user? = eng \\
+   id? = r2 \\
+   version? = noSoftwareVersion \\
+   params? = \{\} \\
+   sensorSettings? = \{\} \\
+   sensors? = \{\}
+\end{schema}
+
+\begin{schema}{Z5}
+% Test case: Assumption A5: both missing -> missing! = {robotId, softwareVersion}
+   Register
+\where
+% Test inputs for this case.
+   user? = eng \\
+   id? = noRobotId \\
+   version? = noSoftwareVersion \\
+   params? = \{\} \\
+   sensorSettings? = \{\} \\
+   sensors? = \{\}
+\end{schema}
+
+\begin{schema}{Z6}
+% Test case: Assumption A4: duplicate r1 AND no version -> missingConfiguration
+   Register
+\where
+% Test inputs for this case.
+   user? = eng \\
+   id? = r1 \\
+   version? = noSoftwareVersion \\
+   params? = \{\} \\
+   sensorSettings? = \{\} \\
+   sensors? = \{\}
+\end{schema}
+
+\begin{schema}{Z7}
+% Test case: Assumption A16: a Robot Operator registers -> no solution
+   Register
+\where
+% Test inputs for this case.
+   user? = op \\
+   id? = r2 \\
+   version? = v1 \\
+   params? = \{\} \\
+   sensorSettings? = \{\} \\
+   sensors? = \{\}
+\end{schema}
+
+\begin{schema}{Z8}
+% Test case: Definitions, optional sensors (TP-001-07 style): r2 with a sensor -> ok
+   Register
+\where
+% Test inputs for this case.
+   user? = eng \\
+   id? = r2 \\
+   version? = v2 \\
+   params? = \{\} \\
+   sensorSettings? = \{\} \\
+   sensors? = \{lidar1 \mapsto lidar\}
+\end{schema}
+
+\end{document}
+
+% =====================================================================
+% Assumptions (not stated in docs/spec.md)
+% =====================================================================
+% A1  "Missing" means the value was not supplied. It is modelled by the
+%     distinguished values noId and noVersion. An empty string counts as
+%     missing, as contracts.md says (test_plan Q1).
+% A2  Two identifiers are the same only if they are equal values; case and
+%     whitespace are not normalised (test_plan Q2).
+% A3  Registration only adds a new robot. Changing the configuration of an
+%     existing robot ("configure" in FR-001) is not part of this operation.
+% A4  If required configuration is missing, that rejection is reported and
+%     the duplicate check is not made (test_plan Q20, precedence).
+% A5  When both fields are missing, both are reported together. Their order
+%     (contracts.md lists robot_id first) is not modelled; missing! is a set.
+% A6  The explanation is modelled as a report value plus the set of missing
+%     fields. Its wording is not modelled.
+% A7  Each user has a fixed set of roles and may hold more than one. Roles do
+%     not change during registration.
+% A8  AC-001 scenario 2 has no "logged in as an Engineer" step; the model
+%     assumes the same Engineer precondition as scenarios 1 and 3.
+% A9  The dashboard is modelled only as the set of registered identifiers;
+%     status values are out of scope for FR-001.
+% A10 Versions, parameters, values and sensor types are abstract; only their
+%     presence is checked, not their format.
+% A11 No constraint links sensor settings to the listed sensors, and sensor
+%     identifiers are not required to be unique across robots.
+% A12 The platform starts with no robots, and robots are never removed (no
+%     deregistration operation exists).
+% A13 Operations are atomic: two simultaneous registrations of one identifier
+%     happen one after the other, so exactly one succeeds.
+% A14 Optional fields that are not supplied are empty functions.
+% A15 A rejected registration changes nothing; this is implied by "reject"
+%     and stated in test_plan.md ("nothing was created").
+% A16 A registration by a user who is not an Engineer is outside this
+%     requirement; Register is undefined for it (Security NFR, Slice 3).
+% A17 A robot's parameters, sensor settings and sensors are stored in flat
+%     functions keyed by (robot, ...) rather than nested functions. This means
+%     the same thing, and lets Jaza check the types; a robot with no
+%     parameters simply has no entries.
